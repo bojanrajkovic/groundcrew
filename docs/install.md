@@ -86,6 +86,38 @@ a live supervisor holds the file open and renaming it would leave that process
 writing where no reader can follow; the nightly `claude update` restarts the
 fleet on version drift, which is what gives the check its cadence.
 
+### Starting a session from a script
+
+`groundcrew spawn` starts a session in a fleet repo. The session appears in
+claude.ai and the Claude app like a session you started there, and the repo's
+supervisor runs it in a fresh worktree.
+
+```sh
+groundcrew spawn ~/Projects/thing "fix the flaky test in test_sync.py"
+echo "$long_prompt" | groundcrew spawn ~/Projects/thing - --model claude-opus-5-5 --json
+```
+
+It prints the session's URL, or `{"id", "url"}` with `--json`. The title
+defaults to the prompt's first line; `--title` overrides it. Without
+`--model`, the server picks the model, and it can differ from the model the
+Claude app picks.
+
+The command needs three things. If one is missing, it exits 1 with an error
+that says which:
+
+- **A running supervisor.** `spawn` reads the environment ID from the
+  supervisor log that groundcrew writes. A supervisor you started by hand
+  writes its output elsewhere, so `spawn` can't find its environment. Restart
+  it through groundcrew.
+- **A current claude login.** `spawn` reads the token that `claude` stores in
+  `~/.claude/.credentials.json` on Linux or the Keychain on macOS. `spawn`
+  never refreshes the token, because writing a new one would race `claude`
+  writing the same file. When the token has expired, run any `claude` command
+  and retry.
+- **The session API.** claude.ai starts sessions through this API, which is
+  undocumented. A Claude Code release can change it and break `spawn`. The
+  error message then includes the server's response.
+
 ### Get alerted when the daemon halts
 
 A config error exits the daemon with status 78, and the unit deliberately does
