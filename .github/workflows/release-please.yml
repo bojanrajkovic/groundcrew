@@ -1,0 +1,37 @@
+# release-please sets the version in pyproject.toml, writes CHANGELOG.md, and
+# creates the tags and GitHub releases. It runs with the releaser bot's App
+# token. GitHub skips workflows for events that GITHUB_TOKEN creates, so a
+# release PR opened with GITHUB_TOKEN would never run CI or pass the required
+# checks.
+name: release-please
+
+on:
+  push:
+    branches: [main]
+
+# Runs queue instead of cancelling each other, so a release never stops partway through.
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  release-please:
+    name: version + release PR
+    runs-on: ubuntu-latest
+    # This environment stores the App's private key and deploys only from main.
+    environment: releaser-app
+    steps:
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: app
+        with:
+          app-id: ${{ vars.RELEASER_APP_ID }}
+          private-key: ${{ secrets.RELEASER_APP_PRIVATE_KEY }}
+          # Limits the token to these two permissions. By default, it has every
+          # permission that the App installation has.
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
+        with:
+          token: ${{ steps.app.outputs.token }}
