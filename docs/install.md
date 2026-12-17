@@ -4,6 +4,10 @@
 uv tool install git+https://github.com/bojanrajkovic/groundcrew
 ```
 
+That command installs the newest commit on `main`. To pin a release, add its
+tag to the URL, as in `git+https://github.com/bojanrajkovic/groundcrew@v0.2.0`.
+Each GitHub release has a `vX.Y.Z` tag and a changelog.
+
 (Developing groundcrew itself? `uv tool install --editable <checkout>`.)
 Service templates referenced below live in the repo's `systemd/` and
 `launchd/` directories — grab them from the repo even without a checkout.
