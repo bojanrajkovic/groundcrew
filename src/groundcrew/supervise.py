@@ -30,6 +30,7 @@ import time
 from collections import deque
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 import psutil
@@ -146,6 +147,36 @@ def readable_log(text: str) -> Iterator[str]:
         if previous is not None and position - previous <= FRAME_WINDOW:
             continue
         yield line
+
+
+# psutil computes a start time from the boot time, which Linux reports in whole
+# seconds, so the start time can be off by about a second.
+START_TIME_SLACK = 2.0
+_STARTUP = re.compile(
+    r"^\[(?P<stamp>[^\]]+)\] Serving .* Environment ID: (?P<env>env_\w+)", re.MULTILINE
+)
+
+
+def environment_id(log_text: str, since: float) -> str | None:
+    """The cloud environment the repo's supervisor registered, read from its startup line.
+
+    `since` is the supervisor process's start time. A startup line older than
+    `since` came from an earlier supervisor. A supervisor started by hand
+    writes its output elsewhere, so the last startup line in the groundcrew
+    log can belong to a supervisor that has exited. The server still lists
+    that supervisor's environment as active and accepts sessions there, but
+    those sessions never start.
+    """
+    # Escape codes from the pane's repaints can precede a line's timestamp.
+    matches = list(_STARTUP.finditer(_ESCAPES.sub("", log_text)))
+    if not matches:
+        return None
+    last = matches[-1]
+    try:
+        stamp = datetime.fromisoformat(last["stamp"]).timestamp()
+    except ValueError:  # a line without a timestamp may predate the supervisor
+        return None
+    return last["env"] if stamp >= since - START_TIME_SLACK else None
 
 
 def previous_log(path: Path) -> Path:

@@ -1,4 +1,4 @@
-"""Command-line interface: daemon, status, sessions, add, remove, clean, logs, skills."""
+"""Command-line interface: daemon, status, sessions, add, remove, clean, logs, spawn, skills."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from groundcrew import claude_state, gitops, supervise
+from groundcrew import claude_api, claude_state, gitops, supervise
 from groundcrew.config import (
     EX_CONFIG,
     Config,
@@ -202,15 +202,25 @@ def _print_repo_annotations(repo_path: str, warnings: list[str], indent: int) ->
             )
 
 
-def cmd_status(cfg: Config, *, as_json: bool = False) -> int:
+def _fleet_state() -> FleetState | None:
+    """The daemon's last snapshot, or None after saying why there isn't one."""
     state_path = state_dir() / "state.json"
     if not state_path.exists():
-        print("no state file — is the daemon running? (systemctl --user status groundcrew)")
-        return 1
+        print(
+            "no state file — is the daemon running? (systemctl --user status groundcrew)",
+            file=sys.stderr,
+        )
+        return None
     try:
-        state = FleetState.model_validate_json(state_path.read_text())
+        return FleetState.model_validate_json(state_path.read_text())
     except ValidationError as exc:
         print(f"state file unreadable (daemon version mismatch?): {exc}", file=sys.stderr)
+        return None
+
+
+def cmd_status(cfg: Config, *, as_json: bool = False) -> int:
+    state = _fleet_state()
+    if state is None:
         return 1
     now = time.time()
     sessions = claude_state.live_sessions()
@@ -292,14 +302,8 @@ def _session_cols(row: SessionRow, root: str) -> list[str]:
 
 
 def cmd_sessions(cfg: Config, *, as_json: bool = False) -> int:
-    state_path = state_dir() / "state.json"
-    if not state_path.exists():
-        print("no state file — is the daemon running? (systemctl --user status groundcrew)")
-        return 1
-    try:
-        state = FleetState.model_validate_json(state_path.read_text())
-    except ValidationError as exc:
-        print(f"state file unreadable (daemon version mismatch?): {exc}", file=sys.stderr)
+    state = _fleet_state()
+    if state is None:
         return 1
 
     rows = _session_rows(state, claude_state.live_sessions())
@@ -371,6 +375,53 @@ def cmd_logs(raw: str, lines: int, *, verbatim: bool) -> int:
     body = text.splitlines() if verbatim else list(supervise.readable_log(text))
     for line in body[-lines:]:
         print(line)
+    return 0
+
+
+TITLE_LIMIT = 80
+
+
+def cmd_spawn(raw: str, prompt: str, *, model: str | None, title: str | None, as_json: bool) -> int:
+    """Asks the server for a session in a repo's environment; the repo's supervisor runs it."""
+    repo = repo_path(raw)
+    state = _fleet_state()
+    if state is None:
+        return 1
+    repo_state = state.repos.get(str(repo))
+    if repo_state is None or not repo_state.alive() or repo_state.created is None:
+        print(f"no running supervisor for {repo}", file=sys.stderr)
+        return 1
+    log = supervise.log_path(repo)
+    environment = supervise.environment_id(
+        log.read_text(errors="replace") if log.exists() else "", since=repo_state.created
+    )
+    if environment is None:
+        print(
+            f"the supervisor for {repo} hasn't logged an environment ID yet; "
+            "if you started it by hand, restart it through groundcrew so spawn can read its log",
+            file=sys.stderr,
+        )
+        return 1
+    if prompt == "-":
+        prompt = sys.stdin.read()
+    if not prompt.strip():
+        print("the prompt is empty", file=sys.stderr)
+        return 1
+    if title is None:
+        title = prompt.strip().splitlines()[0].strip()[:TITLE_LIMIT]
+
+    try:
+        creds = claude_api.parse_credentials(claude_api.credentials_text(), time.time())
+        body = claude_api.session_request(environment, prompt, title=title, model=model)
+        session = claude_api.create_session(creds, body)
+    except claude_api.ApiError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+
+    if as_json:
+        print(json.dumps({"id": session.id, "url": session.session_url}))
+    else:
+        print(session.session_url)
     return 0
 
 
@@ -457,6 +508,12 @@ def main() -> int:
     p_logs.add_argument(
         "--raw", action="store_true", help="keep the control codes and repeated frames"
     )
+    p_spawn = sub.add_parser("spawn", help="start a session in a repo, as if from the Claude app")
+    p_spawn.add_argument("repo")
+    p_spawn.add_argument("prompt", help="the first message; - reads it from stdin")
+    p_spawn.add_argument("--model", help="model for the session (default: the server's)")
+    p_spawn.add_argument("--title", help="session title (default: the prompt's first line)")
+    p_spawn.add_argument("--json", action="store_true", help="print the session ID and URL as JSON")
     p_skills = sub.add_parser("skills", help="print a bundled skill's guidance")
     p_skills.add_argument("name")
     args = parser.parse_args()
@@ -479,6 +536,9 @@ def main() -> int:
             "remove": lambda: cmd_remove(args.paths),
             "clean": lambda: cmd_clean(args.repo),
             "logs": lambda: cmd_logs(args.repo, args.lines, verbatim=args.raw),
+            "spawn": lambda: cmd_spawn(
+                args.repo, args.prompt, model=args.model, title=args.title, as_json=args.json
+            ),
             "skills": lambda: cmd_skills(args.name),
         }
         return commands[args.command]()

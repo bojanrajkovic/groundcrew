@@ -266,3 +266,41 @@ def test_cmd_logs_spans_the_rotation_boundary(
     out = capsys.readouterr().out
     assert "cse_01OLD" in out, "history retired by a rotation is still history"
     assert out.rstrip().endswith("cse_01NEW")
+
+
+# ── the environment a supervisor registered ─────────────────────────────────
+
+STARTED = 1_765_000_000.0  # the supervisor process's start time, epoch seconds
+
+
+def startup(stamp: str, env: str) -> str:
+    return (
+        f"[{stamp}] Serving /home/u/Projects/demo · Spawn mode: worktree · "
+        f"Max concurrent sessions: 32 · Environment ID: {env}\n"
+    )
+
+
+def test_environment_id_reads_the_startup_line() -> None:
+    log = startup("2025-12-06T05:46:41.000Z", "env_01AB")
+    assert supervise.environment_id(log, since=STARTED) == "env_01AB"
+
+
+def test_environment_id_reads_the_latest_startup_line() -> None:
+    log = startup("2025-12-06T05:46:41.000Z", "env_01OLD") + startup(
+        "2025-12-06T05:50:00.000Z", "env_01NEW"
+    )
+    assert supervise.environment_id(log, since=STARTED) == "env_01NEW"
+
+
+def test_environment_id_ignores_a_line_from_before_the_supervisor_started() -> None:
+    log = startup("2025-12-06T04:46:40.000Z", "env_01DEAD")
+    assert supervise.environment_id(log, since=STARTED) is None
+
+
+def test_environment_id_is_none_without_a_startup_line() -> None:
+    assert supervise.environment_id("[2025-12-06T05:46:41.000Z] Connected\n", since=STARTED) is None
+
+
+def test_environment_id_reads_a_startup_line_behind_repaint_codes() -> None:
+    log = "\x1b[7A\x1b[J" + startup("2025-12-06T05:46:41.000Z", "env_01AB")
+    assert supervise.environment_id(log, since=STARTED) == "env_01AB"

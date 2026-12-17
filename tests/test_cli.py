@@ -1,16 +1,20 @@
-"""`groundcrew status` and `groundcrew sessions`: the fleet tables and their --json forms."""
+"""`groundcrew status`, `sessions` and `spawn`: fleet tables, --json forms, spawn requests."""
 
 from __future__ import annotations
 
+import io
 import json
+import os
 import subprocess
 import time
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import git, make_repo, write_session
 
-from groundcrew import claude_state, cli, config
+from groundcrew import claude_api, claude_state, cli, config, supervise
 from groundcrew.daemon import FleetState
 from groundcrew.supervise import RepoState
 
@@ -284,3 +288,72 @@ def test_sessions_table_columns_stay_aligned_past_a_long_address(
     ]
     assert len(lines) == 2
     assert lines[0].index(" main") == lines[1].index(" main")
+
+
+# ── spawn ───────────────────────────────────────────────────────────────────
+
+
+def live_repo(sandbox: Path, env: str) -> Path:
+    """A repo supervised by this test process, with a startup line dated after the process began."""
+    repo = sandbox / "projects" / "demo"
+    repo.mkdir(parents=True)
+    created = claude_state.proc_create_time(os.getpid())
+    assert created is not None
+    write_state({str(repo): repo_state(pid=os.getpid(), created=created)})
+    stamp = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    supervise.log_path(repo).write_text(
+        f"[{stamp}] Serving {repo} · Spawn mode: worktree · Environment ID: {env}\n"
+    )
+    return repo
+
+
+def test_spawn_sends_a_stdin_prompt_titled_by_its_first_line(
+    sandbox: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = live_repo(sandbox, "env_01AB")
+    sent: list[dict[str, Any]] = []
+
+    def fake_create(_creds: object, body: dict[str, Any]) -> claude_api.Session:
+        sent.append(body)
+        return claude_api.Session(id="cse_01", session_url="https://claude.ai/code/x")
+
+    monkeypatch.setattr(claude_api, "credentials_text", lambda: "")
+    monkeypatch.setattr(claude_api, "parse_credentials", lambda _text, _now: None)
+    monkeypatch.setattr(claude_api, "create_session", fake_create)
+    monkeypatch.setattr("sys.stdin", io.StringIO("fix the flaky test\n\nit fails on macOS\n"))
+
+    assert cli.cmd_spawn(str(repo), "-", model=None, title=None, as_json=True) == 0
+
+    [body] = sent
+    assert body["environment_id"] == "env_01AB"
+    assert body["title"] == "fix the flaky test"
+    assert body["events"][-1]["payload"]["message"]["content"] == (
+        "fix the flaky test\n\nit fails on macOS\n"
+    )
+    assert json.loads(capsys.readouterr().out) == {
+        "id": "cse_01",
+        "url": "https://claude.ai/code/x",
+    }
+
+
+def test_spawn_rejects_a_repo_without_a_running_supervisor(
+    sandbox: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = sandbox / "projects" / "demo"
+    repo.mkdir(parents=True)
+    write_state({str(repo): repo_state()})
+    monkeypatch.setattr(claude_api, "create_session", pytest.fail)
+
+    assert cli.cmd_spawn(str(repo), "hi", model=None, title=None, as_json=False) == 1
+    assert "no running supervisor" in capsys.readouterr().err
+
+
+def test_spawn_rejects_an_empty_prompt(
+    sandbox: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = live_repo(sandbox, "env_01AB")
+    monkeypatch.setattr(claude_api, "create_session", pytest.fail)
+    monkeypatch.setattr("sys.stdin", io.StringIO("\n  \n"))
+
+    assert cli.cmd_spawn(str(repo), "-", model=None, title=None, as_json=False) == 1
+    assert "prompt is empty" in capsys.readouterr().err

@@ -14,7 +14,9 @@ flowchart TD
 
 Each supervisor connects its repo to a cloud environment; sessions requested
 from claude.ai run as engine child processes, each in an isolated git worktree
-under `<repo>/.claude/worktrees/`.
+under `<repo>/.claude/worktrees/`. `groundcrew spawn` asks the server for a
+session in a repo's environment the same way claude.ai does, so the repo's
+supervisor starts and runs it like a session from claude.ai.
 
 ## What a restart costs
 
