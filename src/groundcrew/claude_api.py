@@ -84,13 +84,15 @@ def credentials_text() -> str:
                 f"no claude login in the Keychain ({KEYCHAIN_SERVICE}): {result.stderr.strip()}"
             )
         return result.stdout
-    path = claude_home() / ".credentials.json"
-    try:
-        return path.read_text()
-    except FileNotFoundError as exc:
-        raise ApiError(f"no claude login at {path}; run `claude` and log in") from exc
-    except OSError as exc:
-        raise ApiError(f"could not read {path}: {exc}") from exc
+    # mypy checks one platform and flags a fall-through as unreachable; an else it skips.
+    else:  # noqa: RET505
+        path = claude_home() / ".credentials.json"
+        try:
+            return path.read_text()
+        except FileNotFoundError as exc:
+            raise ApiError(f"no claude login at {path}; run `claude` and log in") from exc
+        except OSError as exc:
+            raise ApiError(f"could not read {path}: {exc}") from exc
 
 
 def session_request(
