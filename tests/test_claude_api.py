@@ -54,3 +54,19 @@ def test_credentials_are_read_while_the_token_is_valid() -> None:
 def test_an_expired_token_raises_with_a_refresh_hint() -> None:
     with pytest.raises(claude_api.ApiError, match="run any `claude` command"):
         claude_api.parse_credentials(credentials(expires_at=NOW - 1), NOW)
+
+
+def test_a_follow_up_names_its_session_in_the_message() -> None:
+    body = claude_api.message_request("cse_01AB", "and add a test", model=None)
+
+    [event] = body["events"]
+    assert event["payload"]["session_id"] == "cse_01AB"
+    assert event["payload"]["message"] == {"role": "user", "content": "and add a test"}
+
+
+def test_a_follow_up_with_a_model_switches_it_before_the_message() -> None:
+    body = claude_api.message_request("cse_01AB", "now on opus", model="opus")
+
+    switch, message = body["events"]
+    assert switch["payload"]["request"] == {"subtype": "set_model", "model": "opus"}
+    assert message["payload"]["message"]["content"] == "now on opus"

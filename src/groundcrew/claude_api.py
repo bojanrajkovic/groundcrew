@@ -95,10 +95,8 @@ def credentials_text() -> str:
             raise ApiError(f"could not read {path}: {exc}") from exc
 
 
-def session_request(
-    environment_id: str, prompt: str, *, title: str, model: str | None
-) -> dict[str, Any]:
-    """The create-session request body. With a model, a `set_model` event precedes the prompt."""
+def _events(session_id: str, prompt: str, model: str | None) -> list[dict[str, Any]]:
+    """A user message, preceded by a `set_model` event when a model is named."""
     events: list[dict[str, Any]] = []
     if model is not None:
         events.append(
@@ -114,24 +112,37 @@ def session_request(
         {
             "payload": {
                 "uuid": str(uuid.uuid4()),
-                "session_id": "",
+                "session_id": session_id,
                 "type": "user",
                 "parent_tool_use_id": None,
                 "message": {"role": "user", "content": prompt},
             }
         }
     )
+    return events
+
+
+def session_request(
+    environment_id: str, prompt: str, *, title: str, model: str | None
+) -> dict[str, Any]:
+    """The create-session request body. With a model, a `set_model` event precedes the prompt."""
     return {
         "title": title,
         "environment_id": environment_id,
         "session_context": {"sources": [], "outcomes": []},
-        "events": events,
+        # The session has no ID until the server creates it, so the server sets it.
+        "events": _events("", prompt, model),
     }
 
 
-def create_session(creds: Credentials, body: dict[str, Any]) -> Session:
-    request = urllib.request.Request(
-        API_URL,
+def message_request(session_id: str, prompt: str, *, model: str | None) -> dict[str, Any]:
+    """The body that sends a running session a message. A model switches the session to it first."""
+    return {"events": _events(session_id, prompt, model)}
+
+
+def _post(creds: Credentials, url: str, body: dict[str, Any], doing: str) -> bytes:
+    request = urllib.request.Request(  # noqa: S310 — every URL starts with API_URL, a fixed https URL
+        url,
         data=json.dumps(body).encode(),
         method="POST",
         headers={
@@ -143,16 +154,25 @@ def create_session(creds: Credentials, body: dict[str, Any]) -> Session:
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=30) as reply:  # noqa: S310 — API_URL is fixed https
-            raw = reply.read()
+        with urllib.request.urlopen(request, timeout=30) as reply:  # noqa: S310 — see above
+            return reply.read()  # type: ignore[no-any-return]
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode(errors="replace")
         if exc.code == HTTPStatus.UNAUTHORIZED:
             raise ApiError(f"the server rejected the claude login; {REFRESH_HINT}") from exc
-        raise ApiError(f"creating the session failed ({exc.code}): {detail}") from exc
+        raise ApiError(f"{doing} failed ({exc.code}): {detail}") from exc
     except (OSError, http.client.HTTPException) as exc:  # URLError, timeouts, dropped connections
         raise ApiError(f"could not reach {API_URL}: {exc}") from exc
+
+
+def create_session(creds: Credentials, body: dict[str, Any]) -> Session:
+    raw = _post(creds, API_URL, body, "creating the session")
     try:
         return _CreateReply.model_validate_json(raw).session
     except ValidationError as exc:
         raise ApiError(f"unexpected reply from {API_URL}: {exc}") from exc
+
+
+def send_message(creds: Credentials, session_id: str, body: dict[str, Any]) -> None:
+    """Add a message to an existing session. Raises ApiError if it is archived or doesn't exist."""
+    _post(creds, f"{API_URL}/{session_id}/events", body, f"sending to session {session_id}")
