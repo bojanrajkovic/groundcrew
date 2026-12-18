@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.0](https://github.com/bojanrajkovic/groundcrew/compare/0.2.0...0.3.0) (2026-12-18)
+
+
+### Features
+
+* **config:** add the GitHub trigger settings ([#49](https://github.com/bojanrajkovic/groundcrew/issues/49)) ([4983553](https://github.com/bojanrajkovic/groundcrew/commit/49835538eddb318bac69bad81a4feab3d29b0341))
+* **daemon:** start sessions from /claude comments on GitHub ([#51](https://github.com/bojanrajkovic/groundcrew/issues/51)) ([d5f89e1](https://github.com/bojanrajkovic/groundcrew/commit/d5f89e18dfef27bcc5c9ccfbea03a20b6a82b865))
+* **github:** read /claude commands and send follow-ups to sessions ([#50](https://github.com/bojanrajkovic/groundcrew/issues/50)) ([cdc7b17](https://github.com/bojanrajkovic/groundcrew/commit/cdc7b17d8866efb9e33ddf31a69d0ef8617494e0))
+
+
+### Build
+
+* **release:** tag releases with the bare version ([#47](https://github.com/bojanrajkovic/groundcrew/issues/47)) ([b172c79](https://github.com/bojanrajkovic/groundcrew/commit/b172c79c3e7695f02b0237f06bceaef6b6c546c7))
+
 ## [0.2.0](https://github.com/bojanrajkovic/groundcrew/compare/groundcrew-v0.1.0...groundcrew-v0.2.0) (2026-12-17)
 
 
