@@ -83,6 +83,11 @@ def has_remote(repo: Path) -> bool:
     return result.returncode == 0 and bool(result.stdout.strip())
 
 
+def origin_url(repo: Path) -> str | None:
+    result = run_git(repo, "remote", "get-url", "origin")
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
 def dirty_tracked(repo: Path) -> bool:
     result = run_git(repo, "status", "--porcelain", "--untracked-files=no")
     return bool(result.stdout.strip())

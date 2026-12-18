@@ -15,6 +15,7 @@ groundcrew sessions              # live sessions: repo, worktree, address, branc
 groundcrew sessions --json       # the same rows, plus session id and pid
 groundcrew spawn <repo> "prompt" # start a session in <repo>, as if from the Claude app; prints its URL
 groundcrew spawn <repo> - --json # prompt from stdin; prints {"id", "url"}
+groundcrew add <path> --github   # let /claude comments on the repo's issues and PRs start sessions
 groundcrew clean <repo>          # interactively delete spawned worktrees; shows dirty files
                                   # AND unmerged commits before asking
 groundcrew skills finding-peers  # print the ListAgents-peer-resolution guide

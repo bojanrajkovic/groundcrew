@@ -29,13 +29,14 @@ import signal
 import subprocess
 import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from types import FrameType
 from typing import ClassVar
 
 from pydantic import BaseModel
 
-from groundcrew import claude_state, gitops, supervise
+from groundcrew import claude_api, claude_state, github, gitops, supervise
 from groundcrew.config import (
     MAX_SPAWNS_PER_PASS,
     NOTIFY_TIMEOUT,
@@ -60,6 +61,7 @@ from groundcrew.supervise import (
 )
 
 log = logging.getLogger("groundcrew")
+glog = log.getChild("github")
 
 
 def census(repo: Path, live: list[claude_state.SessionInfo]) -> supervise.SessionCensus:
@@ -157,6 +159,8 @@ class Daemon:
         self.pending_rollout: str | None = None
         self.last_update_result = ""
         self.unregistered: list[str] = []
+        self.github_state = load_github_state()
+        self.slugs: dict[Path, github.Slug | None] = {}
 
     def repo(self, entry: _RegistryEntry) -> SupervisedRepo:
         """The entity for this directory, created the first time it is seen.
@@ -192,6 +196,13 @@ class Daemon:
             sum(1 for sr in self.fleet.values() if sr.supervisor),
             self.binary_version,
         )
+        if not self.cfg.github.allowed_user_ids and any(
+            effective(self.cfg.defaults, e).github for e in registry
+        ):
+            log.warning(
+                "some repos opt in to GitHub triggers, but [github] allowed_user_ids is empty: "
+                "no comment will start a session"
+            )
         tick_due = 0.0  # first tick immediately
         nightly_due = next_nightly(time.time(), self.cfg.nightly_hour)
         while not self.stop.is_set():
@@ -205,6 +216,7 @@ class Daemon:
                 except Exception:
                     log.exception("registry unreadable; keeping previous registry")
                 self.reconcile(registry, now)
+                self.poll_github(registry)
                 if now >= tick_due:
                     self.tick(registry, now)
                     tick_due = now + self.cfg.tick_seconds
@@ -440,6 +452,147 @@ class Daemon:
 
     # -- state snapshot ----------------------------------------------------
 
+    # -- GitHub triggers ---------------------------------------------------
+
+    def poll_github(self, registry: list[_RegistryEntry]) -> None:
+        if not self.cfg.github.allowed_user_ids:
+            return
+        watched: set[str] = set()
+        for e in registry:
+            sr = self.fleet.get(e.path)
+            if sr is None or not sr.settings.github or (slug := self.slug(sr.path)) is None:
+                continue
+            watched.add(str(slug))
+            # Errors are caught per repo, so a timeout or bad reply for one repo doesn't
+            # stop polling the others.
+            try:
+                self.poll_repo(sr, slug)
+            except github.GithubError as exc:
+                glog.warning("polling %s failed: %s", slug, exc)
+            except Exception:
+                glog.exception("polling %s failed; continuing", slug)
+        # Delete the cursors of repos no longer watched. A repo that opts in again
+        # starts at the current time and skips comments posted while it was out.
+        if stale := self.github_state.repos.keys() - watched:
+            for key in stale:
+                del self.github_state.repos[key]
+            self.save_github_state()
+
+    def poll_repo(self, sr: SupervisedRepo, slug: github.Slug) -> None:
+        """Fetch new comments on one repo and act on its triggers.
+
+        Skips a repo with no live supervisor, or whose supervisor hasn't logged
+        its environment ID yet. The cursor stays put, so a later poll fetches
+        those comments once there's an environment to start a session in.
+        """
+        sup = sr.supervisor
+        if sup is None or not sup.alive():
+            return
+        log_file = supervise.log_path(sr.path)
+        environment = supervise.environment_id(
+            log_file.read_text(errors="replace") if log_file.exists() else "", since=sup.created
+        )
+        if environment is None:
+            return
+
+        key = str(slug)
+        cursor = self.github_state.repos.get(key)
+        if cursor is None:
+            # The first poll only records the current time, so comments posted
+            # before it never start a session.
+            since = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+            self.github_state.repos[key] = github.RepoCursor(since=since)
+            self.save_github_state()
+            return
+        page = github.fetch_comments(slug, cursor.since, cursor.etag)
+        if page is None:
+            return
+        # The page is sorted oldest first, and the cursor moves past each comment
+        # once it's handled. If a later comment raises, the next pass resumes at
+        # that comment instead of replaying (and re-alerting on) the ones before.
+        since = cursor.since
+        for comment in page.comments:
+            self.handle_comment(slug, environment, comment)
+            since = comment.updated_at
+            self.github_state.repos[key] = github.RepoCursor(since=since)
+            self.save_github_state()
+        self.github_state.repos[key] = github.RepoCursor(since=since, etag=page.etag)
+        self.save_github_state()
+
+    def slug(self, path: Path) -> github.Slug | None:
+        """The repo's `owner/repo` on GitHub, read from `origin` once per daemon run.
+
+        A failed git call isn't cached, so the next pass tries again.
+        """
+        if path not in self.slugs:
+            url = gitops.origin_url(path)
+            if url is None:
+                return None
+            self.slugs[path] = github.parse_remote(url)
+            if self.slugs[path] is None:
+                glog.warning("%s opts in to GitHub triggers but its origin isn't on GitHub", path)
+        return self.slugs[path]
+
+    def handle_comment(self, slug: github.Slug, environment: str, comment: github.Comment) -> None:
+        """Start or continue the issue's session for a trigger; ignore everything else."""
+        match github.decide(comment, self.cfg.github.allowed_user_ids):
+            case github.Ignored(reason):
+                glog.debug("%s comment %d ignored: %s", slug, comment.id, reason)
+                return
+            case github.Trigger(command):
+                pass
+        reaction = github.claim(slug, comment.id)
+        if reaction is None:
+            glog.info("%s comment %d already claimed; skipping", slug, comment.id)
+            return
+
+        issue = f"{slug}#{comment.issue_number}"
+        text = github.prompt(comment.issue_link, command)
+        try:
+            creds = claude_api.parse_credentials(claude_api.credentials_text(), time.time())
+            if (session_id := self.github_state.sessions.get(issue)) is not None:
+                try:
+                    claude_api.send_message(
+                        creds,
+                        session_id,
+                        claude_api.message_request(session_id, text, model=command.model),
+                    )
+                except claude_api.ApiError as exc:
+                    glog.info(
+                        "session %s rejected comment %d (%s); starting a new one",
+                        session_id,
+                        comment.id,
+                        exc,
+                    )
+                else:
+                    glog.info("comment %d sent to %s's session %s", comment.id, issue, session_id)
+                    return
+            title = f"{issue}: {command.prompt.splitlines()[0] if command.prompt else 'start'}"
+            session = claude_api.create_session(
+                creds,
+                claude_api.session_request(
+                    environment,
+                    text,
+                    title=title[:80],
+                    model=command.model or self.cfg.github.model,
+                ),
+            )
+        except claude_api.ApiError as exc:
+            glog.error("comment %d on %s: starting a session failed: %s", comment.id, issue, exc)
+            self.alert(Alert(f"groundcrew: {issue} trigger failed", str(exc)))
+            try:
+                github.release(slug, comment.id, reaction)
+            except github.GithubError:
+                glog.exception("could not remove the claim on comment %d", comment.id)
+            return
+
+        self.github_state.sessions[issue] = session.id
+        self.save_github_state()
+        glog.info("comment %d started session %s for %s", comment.id, session.id, issue)
+
+    def save_github_state(self) -> None:
+        atomic_write(github_state_path(), self.github_state.model_dump_json(indent=2))
+
     def write_state(self, registry: list[_RegistryEntry]) -> None:
         registered = [e.path for e in registry]
         repos = {
@@ -458,6 +611,26 @@ class Daemon:
             repos=repos,
         )
         atomic_write(state_dir() / "state.json", state.model_dump_json(indent=2))
+
+
+def github_state_path() -> Path:
+    return state_dir() / "github.json"
+
+
+def load_github_state() -> github.GithubState:
+    """The poller's saved cursors and sessions; empty when missing or unreadable.
+
+    An empty state is safe, because each repo's first poll starts at the current
+    time and skips older comments. The poller misses comments posted between the
+    last saved cursor and that first poll.
+    """
+    try:
+        return github.GithubState.model_validate_json(github_state_path().read_text())
+    except FileNotFoundError:
+        return github.GithubState()
+    except (OSError, ValueError):
+        log.exception("%s unreadable; starting the GitHub poller fresh", github_state_path())
+        return github.GithubState()
 
 
 class JournalPriority(logging.Formatter):

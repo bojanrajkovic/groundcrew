@@ -125,6 +125,92 @@ that says which:
   undocumented. A Claude Code release can change it and break `spawn`. The
   error message then includes the server's response.
 
+### Starting sessions from GitHub comments
+
+A comment on an issue or PR can start a session in that repo, the same way
+`spawn` does. Turn it on with the `[github]` table and a repo's `--github`
+opt-in (see `docs/configuration.md`), then comment:
+
+```
+/claude opus
+
+Fix the flaky test in test_sync.py and open a PR.
+```
+
+The first line is `/claude`, optionally followed by a model name and nothing
+else. A model name is an alias (`opus`, `sonnet`, `haiku`) or a full ID that
+starts with `claude-`. Without one, the session uses `[github].model`, or the
+server's default if that's unset. Any
+other text on the first line is part of the prompt, so `/claude fix the
+build` works too. A bare `/claude` asks the session to start working on the
+issue.
+
+The daemon checks each opted-in repo for new comments every 30 seconds. A
+comment starts work when all of these hold:
+
+- Its first line starts with `/claude`.
+- Its author's numeric user ID is in `allowed_user_ids`.
+- Nobody has edited it. A maintainer can edit someone else's comment without
+  changing its author, so the daemon ignores edited comments. To fix a typo,
+  post a new comment.
+
+The daemon then adds a 👀 reaction to claim the comment. If the issue already
+has a session, the daemon sends the comment to it as a new message. A model
+name on the comment's first line switches that session to the model. If the
+issue has no session, or its session rejects the message, the daemon starts a
+new session. The session reads
+the issue itself with `gh`, and it posts its own results.
+
+```mermaid
+sequenceDiagram
+    participant GH as GitHub
+    participant D as groundcrew daemon
+    participant API as claude.ai session API
+    participant S as supervisor
+    D->>GH: new comments since the last poll (ETag)
+    GH-->>D: /claude comment
+    D->>D: allowed user ID? unedited?
+    D->>GH: react 👀
+    alt 201, claimed
+        alt issue has a session
+            D->>API: send the message to that session
+        else no session, or it rejected the message
+            D->>API: create a session in the supervisor's environment
+            API->>S: work item
+        end
+    else 200, already claimed
+        D->>D: skip
+    end
+```
+
+**When something fails.** If the session can't start, the daemon removes its
+👀, logs the error, and sends an alert through `[notify]`. It tries once,
+so post the comment again after you fix the cause. The usual causes are the
+same as for `spawn`: an expired claude login or a change in the session API. If the daemon stops between
+adding 👀 and starting the session, the 👀 stays and the daemon drops the
+comment without an alert. Remove the reaction or post the comment again.
+
+**Several machines.** Opt a repo in on one machine. If two machines watch the
+same repo, GitHub returns 201 to the first machine that adds 👀, and that
+machine starts the session. The other machine receives a 200 and skips the
+comment. Each machine stores only the sessions it started. If the other
+machine claims a follow-up comment, it starts a new session instead of
+continuing the first one.
+
+**What a session can reach.** A triggered session runs like any other
+session on that machine. It uses the machine's `gh` and claude.ai logins and
+the repo's `permission_mode`. The session also reads other people's comments
+in the thread, and any of them can contain a prompt injection: text written to
+make the session follow it instead of you. `auto` mode checks
+risky actions, but it doesn't stop instructions hidden in text the session
+reads.
+
+Sessions post to GitHub with the machine's `gh` login. If that login is in
+`allowed_user_ids`, a session's own `/claude` comment can start another
+session. A session taken over by a prompt injection could post a `/claude` comment, and
+the daemon would run the attacker's text as if you'd written it. To prevent
+this, give sessions a GitHub login that isn't in `allowed_user_ids`.
+
 ### Get alerted when the daemon halts
 
 A config error exits the daemon with status 78, and the unit deliberately does
