@@ -113,8 +113,9 @@ class RepoCursor(BaseModel):
 class GithubState(BaseModel):
     """What the poller keeps across restarts, in `github.json` under the state directory.
 
-    The cursor only keeps the polling window short. A comment polled twice
-    can't start two sessions, because the second claim gets a 200.
+    The cursors only limit how many comments each poll fetches. A comment polled
+    twice still starts one session, because GitHub returns 200 for the second
+    claim and the daemon skips it.
     """
 
     repos: dict[str, RepoCursor] = {}

@@ -21,7 +21,7 @@ from conftest import (
     write_session,
 )
 
-from groundcrew import claude_state, cli, config, supervise
+from groundcrew import claude_api, claude_state, cli, config, github, supervise
 from groundcrew.config import RepoSettings, _RegistryEntry
 from groundcrew.daemon import (
     Daemon,
@@ -568,3 +568,140 @@ def test_an_adopted_supervisor_gets_its_registry_entrys_settings(sandbox: Path) 
     assert sr.supervisor is not None
     assert sr.supervisor.pid == engine.pid
     assert sr.settings.capacity == 4  # not the global 32
+
+
+# ── GitHub triggers ─────────────────────────────────────────────────────────
+
+ME = 110747
+SLUG = github.Slug("o", "r")
+
+
+def trigger_comment(body: str = "/claude\n\nfix it") -> github.Comment:
+    return github.Comment.model_validate(
+        {
+            "id": 9001,
+            "user": {"id": ME, "login": "me"},
+            "body": body,
+            "created_at": "2026-12-18T22:00:00Z",
+            "updated_at": "2026-12-18T22:00:00Z",
+            "html_url": "https://github.com/o/r/issues/12#issuecomment-9001",
+            "issue_url": "https://api.github.com/repos/o/r/issues/12",
+        }
+    )
+
+
+class FakeApis:
+    """GitHub and claude.ai stand-ins that record what the daemon asked of them."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *, claimed: int | None = 77) -> None:
+        self.created: list[dict[str, object]] = []
+        self.sent: list[str] = []
+        self.released: list[int] = []
+        self.alerts: list[str] = []
+        self.send_fails = False
+        self.create_fails = False
+        creds = claude_api.Credentials.model_validate(
+            {"accessToken": "t", "organizationUuid": "o", "expiresAt": 0}
+        )
+        monkeypatch.setattr(github, "claim", lambda _slug, _cid: claimed)
+        monkeypatch.setattr(github, "release", lambda _slug, _cid, rid: self.released.append(rid))
+        monkeypatch.setattr(claude_api, "credentials_text", lambda: "")
+        monkeypatch.setattr(claude_api, "parse_credentials", lambda _text, _now: creds)
+        monkeypatch.setattr(claude_api, "send_message", self.send)
+        monkeypatch.setattr(claude_api, "create_session", self.create)
+
+    def send(self, _creds: object, session_id: str, _body: object) -> None:
+        if self.send_fails:
+            raise claude_api.ApiError("session archived")
+        self.sent.append(session_id)
+
+    def create(self, _creds: object, body: dict[str, object]) -> claude_api.Session:
+        if self.create_fails:
+            raise claude_api.ApiError("server error")
+        self.created.append(body)
+        return claude_api.Session(id="cse_new", session_url="https://claude.ai/code/x")
+
+
+def github_daemon(sandbox: Path, fakes: FakeApis) -> Daemon:
+    write_config(sandbox, f"[github]\nallowed_user_ids = [{ME}]\n")
+    daemon = Daemon(config.load())
+    daemon.alert = lambda a: fakes.alerts.append(a.title)  # type: ignore[method-assign]
+    return daemon
+
+
+def test_a_trigger_on_a_new_issue_starts_a_session_and_remembers_it(
+    sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fakes = FakeApis(monkeypatch)
+    daemon = github_daemon(sandbox, fakes)
+
+    daemon.handle_comment(SLUG, "env_1", trigger_comment())
+
+    [body] = fakes.created
+    assert body["environment_id"] == "env_1"
+    assert daemon.github_state.sessions == {"o/r#12": "cse_new"}
+
+
+def test_a_follow_up_goes_to_the_issues_running_session(
+    sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fakes = FakeApis(monkeypatch)
+    daemon = github_daemon(sandbox, fakes)
+    daemon.github_state.sessions["o/r#12"] = "cse_old"
+
+    daemon.handle_comment(SLUG, "env_1", trigger_comment())
+
+    assert fakes.sent == ["cse_old"]
+    assert not fakes.created
+
+
+def test_a_follow_up_that_the_old_session_rejects_starts_a_new_one(
+    sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fakes = FakeApis(monkeypatch)
+    fakes.send_fails = True
+    daemon = github_daemon(sandbox, fakes)
+    daemon.github_state.sessions["o/r#12"] = "cse_old"
+
+    daemon.handle_comment(SLUG, "env_1", trigger_comment())
+
+    assert len(fakes.created) == 1
+    assert daemon.github_state.sessions == {"o/r#12": "cse_new"}
+    assert not fakes.released
+
+
+def test_a_failed_start_releases_the_claim_and_alerts(
+    sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fakes = FakeApis(monkeypatch)
+    fakes.create_fails = True
+    daemon = github_daemon(sandbox, fakes)
+
+    daemon.handle_comment(SLUG, "env_1", trigger_comment())
+
+    assert fakes.released == [77]
+    assert len(fakes.alerts) == 1
+    assert not daemon.github_state.sessions
+
+
+def test_a_comment_that_another_machine_claimed_is_skipped(
+    sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fakes = FakeApis(monkeypatch, claimed=None)
+    daemon = github_daemon(sandbox, fakes)
+
+    daemon.handle_comment(SLUG, "env_1", trigger_comment())
+
+    assert not fakes.created
+    assert not fakes.sent
+
+
+def test_a_repo_no_longer_watched_loses_its_cursor(
+    sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    daemon = github_daemon(sandbox, FakeApis(monkeypatch))
+    daemon.github_state.repos["o/r"] = github.RepoCursor(since="2026-01-01T00:00:00Z")
+
+    daemon.poll_github([])
+
+    assert not daemon.github_state.repos

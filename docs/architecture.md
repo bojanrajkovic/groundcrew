@@ -54,6 +54,7 @@ tested against real substrate (git repos, processes, scripts).
 | Cadence (defaults; tick and nightly hour are config) | Work |
 |---|---|
 | 30 s | Reconcile: spawn missing supervisors, respawn dead ones (crash-loop breaker: 3 deaths in 10 min → 30 min backoff + a notification), retire unregistered repos once stopping them is safe |
+| 30 s | GitHub triggers: for each opted-in repo with a live supervisor, fetch new comments and start or continue a session for each `/claude` command (see `docs/install.md`) |
 | hourly | Per repo: freshness pull → the post-pull hook when the default branch moved in-tree → drift restart once stopping is safe |
 | nightly 04:00 | `claude update` as a backstop for the native auto-updater |
 
@@ -106,6 +107,23 @@ session PID-reuse guarding — goes through psutil, one code path on Linux
 and macOS; PID reuse is detected by inequality (a process created after a
 session's recorded `startedAt` must be a recycler), never by decoding the
 CLI's platform-specific `procStart` value.
+
+The GitHub poller stores its state in `github.json`, next to `state.json`.
+For each repo it stores a cursor, which is a `since` timestamp and an ETag.
+For each issue it stores the session that works on it. The daemon writes
+`state.json` for `groundcrew status` and never reads it back. It reads
+`github.json` back when it starts.
+
+A lost or stale cursor can't start a session twice. The daemon claims each
+comment with a 👀 reaction before it acts. GitHub returns 200 instead of 201
+for a second claim, and the daemon skips the comment. A repo's first poll
+starts at the current time, so comments posted before that never start a
+session. When a repo stops being watched, the daemon deletes its cursor, so a
+repo that opts in again also starts at the current time.
+
+The poll runs inside the daemon's loop, one call at a time, so a slow GitHub
+or session API delays the next reconcile. Each call times out after 30
+seconds.
 
 ## Known limits
 
