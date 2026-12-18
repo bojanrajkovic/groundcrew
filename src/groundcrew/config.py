@@ -102,6 +102,21 @@ class RepoSettings(BaseModel):
     permission_mode: PermissionMode = "bypassPermissions"
     create_session_in_dir: bool = True
     post_pull: tuple[str, ...] = ()
+    # Only a repo's own entry can set this. [claude] can't turn it on for every
+    # repo, so a repo takes instructions from GitHub comments only when its entry
+    # says so.
+    github: bool = False
+
+
+class GithubSettings(BaseModel):
+    """Who may start sessions from GitHub comments, and the default model for those sessions."""
+
+    model_config = ConfigDict(frozen=True)
+
+    # Numeric IDs, because a user can rename their login and someone else can then
+    # register the old one.
+    allowed_user_ids: frozenset[int] = frozenset()
+    model: str | None = None
 
 
 class Config(BaseModel):
@@ -115,6 +130,7 @@ class Config(BaseModel):
     nightly_hour: int = NIGHTLY_HOUR
     post_pull_timeout: int = POST_PULL_TIMEOUT
     defaults: RepoSettings = RepoSettings()
+    github: GithubSettings = GithubSettings()
 
 
 def config_dir() -> Path:
@@ -158,6 +174,12 @@ class _TimingTable(BaseModel):
     nightly_hour: int | None = None
 
 
+class _GithubTable(BaseModel):
+    model_config = _STRICT
+    allowed_user_ids: list[int] = []
+    model: str | None = None
+
+
 class _ConfigFile(BaseModel):
     model_config = _STRICT
     root: str | None = None
@@ -165,6 +187,7 @@ class _ConfigFile(BaseModel):
     notify: _NotifyTable = _NotifyTable()
     hooks: _HooksTable = _HooksTable()
     timing: _TimingTable = _TimingTable()
+    github: _GithubTable = _GithubTable()
 
 
 class _RegistryEntry(BaseModel):
@@ -183,6 +206,7 @@ class _RegistryEntry(BaseModel):
     permission_mode: PermissionMode | None = None
     create_session_in_dir: bool | None = None
     post_pull: list[str] | None = None
+    github: bool | None = None
 
 
 class _RegistryFile(BaseModel):
@@ -303,6 +327,9 @@ def load() -> Config:
         nightly_hour=_or(file.timing.nightly_hour, NIGHTLY_HOUR),
         post_pull_timeout=_or(file.hooks.post_pull_timeout, POST_PULL_TIMEOUT),
         defaults=defaults,
+        github=GithubSettings(
+            allowed_user_ids=frozenset(file.github.allowed_user_ids), model=file.github.model
+        ),
     )
 
 

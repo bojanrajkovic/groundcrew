@@ -173,6 +173,7 @@ def test_every_flag_round_trips(sandbox: Path, monkeypatch: pytest.MonkeyPatch) 
             "--no-create-session-in-dir",
             "--post-pull",
             "mise install",
+            "--github",
             str(repo),
         )
         == 0
@@ -185,6 +186,7 @@ def test_every_flag_round_trips(sandbox: Path, monkeypatch: pytest.MonkeyPatch) 
             permission_mode="plan",
             create_session_in_dir=False,
             post_pull=["mise", "install"],
+            github=True,
         )
     ]
 
