@@ -448,6 +448,7 @@ def _flags(args: argparse.Namespace) -> dict[str, object]:
             "permission_mode": args.permission_mode,
             "create_session_in_dir": args.create_session_in_dir,
             "post_pull": post_pull,
+            "github": args.github,
         }.items()
         if v is not None
     }
@@ -487,6 +488,12 @@ def main() -> int:
         action=argparse.BooleanOptionalAction,
         default=None,
         help="pre-create a session in the directory itself",
+    )
+    p_add.add_argument(
+        "--github",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="start sessions from /claude comments on this repo's GitHub issues and PRs",
     )
     hook = p_add.add_mutually_exclusive_group()
     # argparse turns a ValueError from `type` into a usage error, so an

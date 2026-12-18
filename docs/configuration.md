@@ -8,7 +8,7 @@ comments in it are not preserved.
 
 ```mermaid
 flowchart TD
-    C["config.toml — yours<br/>root · [timing] · [hooks] · [claude]"]
+    C["config.toml — yours<br/>root · [timing] · [hooks] · [claude] · [github]"]
     R["repos.toml — groundcrew's<br/>[[repos]] path + what differs"]
     C -->|"defaults"| M{"effective settings<br/>for one repo"}
     R -->|"what differs for this path"| M
@@ -50,7 +50,8 @@ Global launch settings live in `[claude]` — `spawn`
 `--no-create-session-in-dir` so no session is pre-created in the repo root),
 and `bin`, the one binary every supervisor runs.
 
-A registry entry may carry any of those except `bin`, plus `post_pull`:
+A registry entry can set any of those except `bin`, plus `post_pull` and
+`github`:
 
 ```toml
 [[repos]]
@@ -86,6 +87,7 @@ groundcrew add ~/Projects/atc --no-post-pull    # post_pull = [], hook off here
 | `--create-session-in-dir` / `--no-create-session-in-dir` | pre-create a session in the repo root, or don't |
 | `--post-pull "mise install"` | the hook command, shell-split into an array |
 | `--no-post-pull` | writes `post_pull = []`, disabling the hook for this repo |
+| `--github` / `--no-github` | start sessions from `/claude` comments on this repo's GitHub issues and PRs, or don't |
 
 `--post-pull` and `--no-post-pull` are mutually exclusive.
 
@@ -153,6 +155,29 @@ consecutive pull failures for a repo, post-pull hook failures, `claude
 update` failures, a restart that interrupts live sessions, a drift restart
 still deferred after 24 hours, and (the one success ping) a completed
 fleet-wide version rollout.
+
+## GitHub triggers
+
+A `/claude` comment on a GitHub issue or PR can start a session in that repo.
+Two settings turn this on, and both are off by default. The `[github]` table
+in `config.toml` names who may trigger a session:
+
+```toml
+[github]
+allowed_user_ids = [110747]   # numeric GitHub user IDs
+model = "opus"                # optional; without it, sessions use the server's default model
+```
+
+Then each repo opts in with `github = true` in its `repos.toml` entry.
+`groundcrew add <path> --github` writes that line. `[claude]` has no default
+for it, so a new repo never starts taking instructions from GitHub by
+accident. If `allowed_user_ids` is empty, the daemon ignores every comment,
+even in repos with `github = true`.
+
+groundcrew matches numeric user IDs instead of logins, because a user can
+rename their login and someone else can then register the old one. Look yours up with `gh api user --jq .id`. The comment format,
+how sessions start, and what a triggered session can reach are in
+`docs/install.md`.
 
 ## The post-pull hook
 
