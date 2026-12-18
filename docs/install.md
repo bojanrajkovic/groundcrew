@@ -5,8 +5,11 @@ uv tool install git+https://github.com/bojanrajkovic/groundcrew
 ```
 
 That command installs the newest commit on `main`. To pin a release, add its
-tag to the URL, as in `git+https://github.com/bojanrajkovic/groundcrew@v0.2.0`.
-Each GitHub release has a `vX.Y.Z` tag and a changelog.
+version to the URL, as in `git+https://github.com/bojanrajkovic/groundcrew@0.2.0`.
+Each GitHub release has a tag named for its version, such as `0.2.0`, and a
+changelog. With mise, pin the version the same way:
+`"pypi:bojanrajkovic/groundcrew" = "0.2.0"`. mise passes the pin to uv as a git
+ref, so tags carry no `v` prefix.
 
 (Developing groundcrew itself? `uv tool install --editable <checkout>`.)
 Service templates referenced below live in the repo's `systemd/` and
