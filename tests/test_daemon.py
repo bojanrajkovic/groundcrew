@@ -705,3 +705,18 @@ def test_a_repo_no_longer_watched_loses_its_cursor(
     daemon.poll_github([])
 
     assert not daemon.github_state.repos
+
+
+def test_opting_in_takes_effect_on_the_next_pass_without_a_restart(
+    sandbox: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    daemon = github_daemon(sandbox, FakeApis(monkeypatch))
+    repo = sandbox / "projects" / "repo"
+    daemon.repo(_RegistryEntry(path=repo))  # the entity exists from before the opt-in
+    polled: list[Path] = []
+    monkeypatch.setattr(daemon, "slug", lambda _path: SLUG)
+    monkeypatch.setattr(daemon, "poll_repo", lambda sr, _slug: polled.append(sr.path))
+
+    daemon.poll_github([_RegistryEntry(path=repo, github=True)])
+
+    assert polled == [repo]
