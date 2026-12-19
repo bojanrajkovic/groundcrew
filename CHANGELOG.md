@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/bojanrajkovic/groundcrew/compare/0.3.0...0.3.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **daemon:** apply a repo's GitHub opt-in without a restart ([#53](https://github.com/bojanrajkovic/groundcrew/issues/53)) ([411b6b9](https://github.com/bojanrajkovic/groundcrew/commit/411b6b9fb2fd00ce8ae0e6b052b81bd3c1540e4c))
+
 ## [0.3.0](https://github.com/bojanrajkovic/groundcrew/compare/0.2.0...0.3.0) (2026-12-18)
 
 
