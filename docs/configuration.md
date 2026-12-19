@@ -66,8 +66,9 @@ create_session_in_dir = true
 Each setting is optional. An absent one inherits the global default from
 `[claude]` or `[hooks]`; an explicit `post_pull = []` disables the hook for
 that repo. Changing a setting takes effect through drift: restart the daemon
-and each affected supervisor converges once its sessions are quiet. Neither
-file has a hot reload.
+and each affected supervisor converges once its sessions are quiet. `github`
+is the exception: the daemon reads it from `repos.toml` on every 30-second
+pass, so `add --github` and `--no-github` apply without a restart.
 
 `groundcrew add` writes them, and it is add-or-update: run it against an
 already-registered path and it changes only the settings you name, leaving the

@@ -460,7 +460,14 @@ class Daemon:
         watched: set[str] = set()
         for e in registry:
             sr = self.fleet.get(e.path)
-            if sr is None or not sr.settings.github or (slug := self.slug(sr.path)) is None:
+            # Read from the registry entry, not sr.settings, so `add --github`
+            # applies on the next pass. The opt-in doesn't touch the supervisor's
+            # command line, so it needs no restart.
+            if (
+                sr is None
+                or not effective(self.cfg.defaults, e).github
+                or (slug := self.slug(sr.path)) is None
+            ):
                 continue
             watched.add(str(slug))
             # Errors are caught per repo, so a timeout or bad reply for one repo doesn't
