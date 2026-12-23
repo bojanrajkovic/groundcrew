@@ -1,6 +1,6 @@
 [project]
 name = "groundcrew"
-version = "0.3.1"
+version = "0.3.2"
 description = "Daemon that keeps Claude Code remote-control environments running across a fleet of local repositories"
 requires-python = ">=3.12"
 dependencies = [

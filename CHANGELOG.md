@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.2](https://github.com/bojanrajkovic/groundcrew/compare/0.3.1...0.3.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **launchd:** stop the daemon when launchd stops the wrapper ([#55](https://github.com/bojanrajkovic/groundcrew/issues/55)) ([ff38db8](https://github.com/bojanrajkovic/groundcrew/commit/ff38db80936212d071b58e0bb794b31ba83f332a))
+* **launchd:** use the longest stop timeout launchd allows ([#57](https://github.com/bojanrajkovic/groundcrew/issues/57)) ([0a79bdc](https://github.com/bojanrajkovic/groundcrew/commit/0a79bdc6d72d85665c923d4dc82b129391e44a76))
+
 ## [0.3.1](https://github.com/bojanrajkovic/groundcrew/compare/0.3.0...0.3.1) (2026-12-19)
 
 
