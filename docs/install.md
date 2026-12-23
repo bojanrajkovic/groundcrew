@@ -252,6 +252,15 @@ Stop/start with `launchctl kickstart -k gui/$(id -u)/com.groundcrew.daemon`
 `KillMode=process` equivalent, and the next instance re-adopts them);
 remove with `launchctl bootout gui/$(id -u)/com.groundcrew.daemon`.
 
+After you edit the plist, unload the agent and load it again. `bootstrap` fails
+while the old daemon is still stopping, so pass `--wait` to `bootout`. The wait
+can last up to 11 minutes if the nightly `claude update` is running.
+
+```sh
+launchctl bootout --wait "gui/$(id -u)/com.groundcrew.daemon"
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.groundcrew.daemon.plist
+```
+
 Honest caveats:
 
 - **No linger equivalent.** LaunchAgents run inside a login session; a
