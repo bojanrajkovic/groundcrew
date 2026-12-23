@@ -17,7 +17,19 @@ set +a
 # bin, then Homebrew for git-lfs and friends.
 export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
-groundcrew daemon
+# launchd sends SIGTERM only to this script. Without the trap, the script exits
+# and the daemon keeps running. The next time launchd runs the script, the
+# script starts a second daemon.
+groundcrew daemon &
+pid=$!
+trap 'kill -TERM "$pid"' TERM
+wait "$pid"
 s=$?
+# SIGTERM interrupts the `wait` command, so call `wait` again until the daemon
+# has exited.
+while kill -0 "$pid" 2>/dev/null; do
+  wait "$pid"
+  s=$?
+done
 [ "$s" = 78 ] && exit 0
 exit "$s"
