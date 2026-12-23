@@ -254,7 +254,9 @@ remove with `launchctl bootout gui/$(id -u)/com.groundcrew.daemon`.
 
 After you edit the plist, unload the agent and load it again. `bootstrap` fails
 while the old daemon is still stopping, so pass `--wait` to `bootout`. The wait
-can last up to 11 minutes if the nightly `claude update` is running.
+lasts up to 60 seconds, the longest stop timeout that launchd allows. If the
+nightly `claude update` takes longer, the old daemon runs next to the new one
+until the update finishes.
 
 ```sh
 launchctl bootout --wait "gui/$(id -u)/com.groundcrew.daemon"

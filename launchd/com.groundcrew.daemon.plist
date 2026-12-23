@@ -29,11 +29,12 @@
   <key>AbandonProcessGroup</key>
   <true/>
 
-  <!-- systemd TimeoutStopSec=650: the nightly `claude update` can take 600
-       seconds. If the wrapper is still running after 650 seconds, launchd
-       kills the wrapper, and the daemon keeps running. -->
+  <!-- launchd kills the wrapper if it's still running this many seconds after
+       SIGTERM. The maximum is 60. If the nightly `claude update` takes longer,
+       launchd kills only the wrapper. The daemon has already received SIGTERM
+       and exits when the update finishes. -->
   <key>ExitTimeOut</key>
-  <integer>650</integer>
+  <integer>60</integer>
 
   <key>StandardOutPath</key>
   <string>/Users/CHANGEME/Library/Logs/groundcrew.log</string>
